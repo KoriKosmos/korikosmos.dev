@@ -7,7 +7,9 @@ import {
   BOARD_H, BOARD_W, PREVIEW_SLOT_H, PREVIEW_W, drawBoard, drawPreview, setupCanvas,
 } from "../lib/tetrisCanvas";
 import { TOP_OUT_MS, TetrisEffects } from "../lib/tetrisEffects";
-import { GamepadReader, otherDialogOpen, type PadButton, type PadFrame } from "../lib/gamepad";
+import { GamepadReader, otherDialogOpen, type PadFrame } from "../lib/gamepad";
+import { TETRIS_CONTROLS, actionForKey, keyLabel, padActions, padLabel, type Bindings } from "../lib/controls";
+import { ControlsEditor, useControls } from "./ControlsEditor";
 import { haptic, trackInputSource, type HapticKind } from "../lib/haptics";
 import { HapticsToggle } from "./HapticsToggle";
 import { dailyKey, dailyRandom } from "../lib/daily";
@@ -58,16 +60,27 @@ function isEditable(target: EventTarget | null) {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 
-/** Keyboard legend; the keys must match onKeyDown below. */
-const KEY_LEGEND: [string[], string][] = [
-  [["←", "→"], "Move (hold to slide)"],
-  [["↓"], "Soft drop"],
-  [["Space"], "Hard drop"],
-  [["↑", "X"], "Rotate clockwise"],
-  [["Z"], "Rotate anticlockwise"],
-  [["C", "Shift"], "Hold piece"],
-  [["P", "Esc"], "Pause / resume"],
+/**
+ * Legend rows for the keyboard and controller, each naming the actions in
+ * TETRIS_CONTROLS whose current bindings it lists, so a remap shows up here.
+ */
+const LEGEND: [string[], string][] = [
+  [["left", "right"], "Move (hold to slide)"],
+  [["soft"], "Soft drop"],
+  [["hard"], "Hard drop"],
+  [["cw"], "Rotate clockwise"],
+  [["ccw"], "Rotate anticlockwise"],
+  [["hold"], "Hold piece"],
+  [["pause"], "Start / pause / resume"],
 ];
+function legendFor(bindings: Bindings, device: "keys" | "pad"): [string[], string][] {
+  return LEGEND.map(([actions, label]) => [
+    actions.flatMap(id => device === "keys"
+      ? (bindings.keys[id] ?? []).map(keyLabel)
+      : (bindings.pad[id] ?? []).map(padLabel)),
+    label,
+  ]);
+}
 /** Touch legend; the icons must match the pad buttons below. */
 const TOUCH_LEGEND: [string, string][] = [
   ["◀ ▶", "Move (hold to slide)"],
@@ -77,17 +90,6 @@ const TOUCH_LEGEND: [string, string][] = [
   ["⟲", "Rotate anticlockwise"],
   ["Hold", "Hold piece"],
   ["Pause", "Pause / resume (button by the score)"],
-];
-
-/** Gamepad legend; the buttons must match onPad below. Standard (Xbox) names. */
-const PAD_LEGEND: [string[], string][] = [
-  [["D-pad ◀ ▶", "Stick"], "Move (hold to slide)"],
-  [["▼"], "Soft drop"],
-  [["▲"], "Hard drop"],
-  [["A"], "Rotate clockwise"],
-  [["B"], "Rotate anticlockwise"],
-  [["LB", "RB"], "Hold piece"],
-  [["Start"], "Start / pause / resume"],
 ];
 
 type CalloutKind = "clear" | "tetris" | "tspin" | "perfect" | "combo" | "level" | "points";
@@ -167,6 +169,7 @@ export function Tetris() {
   // The day the current game's pieces were dealt for, or null for a free game.
   const [dailyDay, setDailyDay] = useState<string | null>(null);
   const dailyDayRef = useRef<string | null>(null);
+  const { bindings, bindingsRef, setBindings } = useControls(TETRIS_CONTROLS);
 
   // Latest values for callbacks that live inside the animation loop.
   const bestRef = useRef(0);
@@ -341,9 +344,10 @@ export function Tetris() {
       // Leave typing, shortcuts (⌘K palette) and open dialogs alone.
       if (isEditable(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector("dialog[open]")) return;
-      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const action = actionForKey(bindingsRef.current, e.key);
+      if (!action) return;
 
-      if (key === "p" || key === "Escape") {
+      if (action === "pause") {
         if (game.status === "playing" || game.status === "paused") {
           game.togglePause();
           e.preventDefault();
@@ -352,18 +356,16 @@ export function Tetris() {
       }
       if (game.status !== "playing") return;
 
-      let handled = true;
-      switch (key) {
-        case "ArrowLeft": game.setHoriz(-1); break;
-        case "ArrowRight": game.setHoriz(1); break;
-        case "ArrowDown": game.setSoftDrop(true); break;
-        case "ArrowUp": case "x": if (!e.repeat) game.rotate(1); break;
-        case "z": if (!e.repeat) game.rotate(-1); break;
-        case " ": if (!e.repeat) game.hardDrop(); break;
-        case "c": case "Shift": if (!e.repeat) game.holdPiece(); break;
-        default: handled = false;
+      switch (action) {
+        case "left": game.setHoriz(-1); break;
+        case "right": game.setHoriz(1); break;
+        case "soft": game.setSoftDrop(true); break;
+        case "cw": if (!e.repeat) game.rotate(1); break;
+        case "ccw": if (!e.repeat) game.rotate(-1); break;
+        case "hard": if (!e.repeat) game.hardDrop(); break;
+        case "hold": if (!e.repeat) game.holdPiece(); break;
       }
-      if (handled) e.preventDefault();
+      e.preventDefault();
     };
     // Gamepads have no events, so the loop polls them each frame and acts on
     // the edges. Directions mirror the arrow keys: press to start, release to stop.
@@ -374,37 +376,41 @@ export function Tetris() {
         // A controller that drops out mid-game can't let go of anything.
         if (!frame.connected && game.status === "playing") game.pause();
       }
-      const { pressed, released } = frame;
+      const bindings = bindingsRef.current;
+      // Releases go through even while a dialog is open, so nothing sticks.
+      const released = padActions(bindings, frame.released);
       if (released.has("left")) game.releaseHoriz(-1);
       if (released.has("right")) game.releaseHoriz(1);
-      if (released.has("down")) game.setSoftDrop(false);
-      if (!pressed.size || otherDialogOpen(dialogRef.current)) return;
+      if (released.has("soft")) game.setSoftDrop(false);
+      if (!frame.pressed.size || otherDialogOpen(dialogRef.current)) return;
 
+      const pressed = padActions(bindings, frame.pressed);
       const gameOverOpen = !!dialogRef.current?.open;
-      const has = (b: PadButton) => pressed.has(b);
+      const has = (action: string) => pressed.has(action);
       if (game.status === "ready" || game.status === "over") {
-        // Start restarts from the game-over dialog too; A only from the overlay.
-        if (has("start") || (has("a") && !gameOverOpen)) startRef.current(game.status === "over" && dailyDayRef.current !== null);
+        // Pause restarts from the game-over dialog too; rotate only from the overlay.
+        if (has("pause") || (has("cw") && !gameOverOpen)) startRef.current(game.status === "over" && dailyDayRef.current !== null);
         return;
       }
       if (gameOverOpen) return;
-      if (has("start")) { game.togglePause(); return; }
+      if (has("pause")) { game.togglePause(); return; }
       if (game.status !== "playing") return;
       if (has("left")) game.setHoriz(-1);
       if (has("right")) game.setHoriz(1);
-      if (has("down")) game.setSoftDrop(true);
-      if (has("a")) game.rotate(1);
-      if (has("b")) game.rotate(-1);
-      if (has("lb") || has("rb")) game.holdPiece();
-      if (has("up")) game.hardDrop();
+      if (has("soft")) game.setSoftDrop(true);
+      if (has("cw")) game.rotate(1);
+      if (has("ccw")) game.rotate(-1);
+      if (has("hold")) game.holdPiece();
+      if (has("hard")) game.hardDrop();
     };
     const onConnect = () => setPadConnected(true);
     const stopTracking = trackInputSource();
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft") game.releaseHoriz(-1);
-      else if (e.key === "ArrowRight") game.releaseHoriz(1);
-      else if (e.key === "ArrowDown") game.setSoftDrop(false);
+      const action = actionForKey(bindingsRef.current, e.key);
+      if (action === "left") game.releaseHoriz(-1);
+      else if (action === "right") game.releaseHoriz(1);
+      else if (action === "soft") game.setSoftDrop(false);
     };
     // Leaving the tab or window pauses: keys released elsewhere never arrive,
     // and nobody wants to come back to a topped-out board.
@@ -454,6 +460,16 @@ export function Tetris() {
   startRef.current = startGame;
 
   const togglePause = () => gameRef.current?.togglePause();
+
+  /** Opening the remap dialog pauses, and lets go of anything held. */
+  const pauseForRemap = () => {
+    const game = gameRef.current;
+    if (!game) return;
+    game.releaseHoriz(-1);
+    game.releaseHoriz(1);
+    game.setSoftDrop(false);
+    if (game.status === "playing") game.pause();
+  };
 
   const padDown = (action: PadAction) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     const game = gameRef.current;
@@ -572,7 +588,9 @@ export function Tetris() {
                   <button type="button" onClick={togglePause} className="px-6 py-2 bg-primary text-primary-content rounded hover:opacity-90 transition">
                     Resume
                   </button>
-                  <p className="text-xs opacity-80">{padConnected ? "P, Esc, or Start" : "P or Esc"}</p>
+                  <p className="text-xs opacity-80">
+                    {[...(bindings.keys.pause ?? []).map(keyLabel), ...(padConnected ? (bindings.pad.pause ?? []).map(padLabel) : [])].join(", ")}
+                  </p>
                 </>
               ) : (
                 <>
@@ -644,13 +662,16 @@ export function Tetris() {
       <section aria-labelledby="tetris-controls" className="mt-4 max-w-[400px] text-sm">
         <div className="flex items-center justify-between gap-3 mb-2">
           <h2 id="tetris-controls" className="font-bold">Controls</h2>
-          <HapticsToggle padConnected={padConnected} />
+          <div className="flex flex-wrap items-center gap-3">
+            <ControlsEditor controls={TETRIS_CONTROLS} bindings={bindings} onChange={setBindings} onOpen={pauseForRemap} />
+            <HapticsToggle padConnected={padConnected} />
+          </div>
         </div>
         <dl className="kk-tetris-keys grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 items-center">
-          {KEY_LEGEND.map(([keys, action]) => (
+          {legendFor(bindings, "keys").map(([keys, action]) => (
             <div key={action} className="contents">
               <dt className="flex flex-wrap gap-1">
-                {keys.map((k) => <kbd key={k} className="kbd kbd-sm">{k}</kbd>)}
+                {keys.length ? keys.map((k) => <kbd key={k} className="kbd kbd-sm">{k}</kbd>) : <span className="text-base-content/50">unbound</span>}
               </dt>
               <dd>{action}</dd>
             </div>
@@ -658,10 +679,10 @@ export function Tetris() {
         </dl>
         {padConnected && (
           <dl className="kk-tetris-gamepad grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 items-center" aria-label="Controller">
-            {PAD_LEGEND.map(([buttons, action]) => (
+            {legendFor(bindings, "pad").map(([buttons, action]) => (
               <div key={action} className="contents">
                 <dt className="flex flex-wrap gap-1">
-                  {buttons.map((b) => <kbd key={b} className="kbd kbd-sm">{b}</kbd>)}
+                  {buttons.length ? buttons.map((b) => <kbd key={b} className="kbd kbd-sm">{b}</kbd>) : <span className="text-base-content/50">unbound</span>}
                 </dt>
                 <dd>{action}</dd>
               </div>
