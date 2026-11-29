@@ -8,7 +8,7 @@ import {
 } from "../lib/tetrisCanvas";
 import { TOP_OUT_MS, TetrisEffects } from "../lib/tetrisEffects";
 import { GamepadReader, otherDialogOpen, type PadFrame } from "../lib/gamepad";
-import { TETRIS_CONTROLS, actionForKey, keyLabel, padActions, padLabel, type Bindings } from "../lib/controls";
+import { TETRIS_CONTROLS, actionForKey, keyLabel, normalizeKey, padActions, padLabel, type Bindings } from "../lib/controls";
 import { ControlsEditor, useControls } from "./ControlsEditor";
 import { haptic, trackInputSource, type HapticKind } from "../lib/haptics";
 import { HapticsToggle } from "./HapticsToggle";
@@ -346,6 +346,7 @@ export function Tetris() {
       if (document.querySelector("dialog[open]")) return;
       const action = actionForKey(bindingsRef.current, e.key);
       if (!action) return;
+      heldKeys.add(normalizeKey(e.key));
 
       if (action === "pause") {
         if (game.status === "playing" || game.status === "paused") {
@@ -378,10 +379,13 @@ export function Tetris() {
       }
       const bindings = bindingsRef.current;
       // Releases go through even while a dialog is open, so nothing sticks.
+      // An action stops only once none of its buttons is held any more.
       const released = padActions(bindings, frame.released);
-      if (released.has("left")) game.releaseHoriz(-1);
-      if (released.has("right")) game.releaseHoriz(1);
-      if (released.has("soft")) game.setSoftDrop(false);
+      const letGo = (action: string) =>
+        released.has(action) && !(bindings.pad[action] ?? []).some(b => frame.held.has(b));
+      if (letGo("left")) game.releaseHoriz(-1);
+      if (letGo("right")) game.releaseHoriz(1);
+      if (letGo("soft")) game.setSoftDrop(false);
       if (!frame.pressed.size || otherDialogOpen(dialogRef.current)) return;
 
       const pressed = padActions(bindings, frame.pressed);
@@ -406,15 +410,25 @@ export function Tetris() {
     const onConnect = () => setPadConnected(true);
     const stopTracking = trackInputSource();
 
+    // Held keys, so a continuous action with two keys bound stops only when
+    // both are up (the keydown that set it may have come from either).
+    const heldKeys = new Set<string>();
     const onKeyUp = (e: KeyboardEvent) => {
-      const action = actionForKey(bindingsRef.current, e.key);
+      const key = normalizeKey(e.key);
+      heldKeys.delete(key);
+      const bindings = bindingsRef.current;
+      const action = actionForKey(bindings, key);
+      if (!action || (bindings.keys[action] ?? []).some(k => heldKeys.has(k))) return;
       if (action === "left") game.releaseHoriz(-1);
       else if (action === "right") game.releaseHoriz(1);
       else if (action === "soft") game.setSoftDrop(false);
     };
     // Leaving the tab or window pauses: keys released elsewhere never arrive,
     // and nobody wants to come back to a topped-out board.
-    const onHide = () => { if (game.status === "playing") game.pause(); };
+    const onHide = () => {
+      heldKeys.clear();
+      if (game.status === "playing") game.pause();
+    };
     const onVisibility = () => { if (document.visibilityState === "hidden") onHide(); };
 
     window.addEventListener("keydown", onKeyDown);

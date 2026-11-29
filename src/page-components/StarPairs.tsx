@@ -140,21 +140,23 @@ export function StarPairs() {
     buttons.current.get(id)?.focus();
   }
 
-  // Keys on a card: the bound moves walk the board, Home/End jump to its ends,
-  // and the flip keys turn the card over. Enter and Space always flip too,
+  // Keys on a card: the bound moves walk the board, the flip keys turn the
+  // card over, and unbound Home/End jump to the board's ends. Enter and Space always flip too,
   // because that is what a focused button does.
   function cardKey(event: KeyboardEvent<HTMLButtonElement>, id: number) {
     if (!game || event.ctrlKey || event.metaKey || event.altKey) return;
+    // A bound action wins; Home/End only jump when the player hasn't given them a job.
     const action = actionForKey(bindings, event.key);
     let next: number;
-    if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = game.cards.length - 1;
-    else if (isDirection(action)) next = (id + OFFSETS[action] + game.cards.length) % game.cards.length;
+    if (isDirection(action)) next = (id + OFFSETS[action] + game.cards.length) % game.cards.length;
     else if (action === 'flip') {
       event.preventDefault();
       if (!event.repeat) flip(id);
       return;
-    } else return;
+    } else if (action) return;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = game.cards.length - 1;
+    else return;
     event.preventDefault();
     focusCard(next);
   }

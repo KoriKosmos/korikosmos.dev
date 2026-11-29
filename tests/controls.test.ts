@@ -8,6 +8,7 @@ import {
 } from '../src/lib/controls';
 import { ControlsEditor, useControls } from '../src/page-components/ControlsEditor';
 import { RockPaperScissors } from '../src/page-components/RockPaperScissors';
+import { StarPairs } from '../src/page-components/StarPairs';
 import type { GamepadLike, PadButton } from '../src/lib/gamepad';
 import { setupDom } from './dom';
 
@@ -168,6 +169,28 @@ test('Rock Paper Scissors throws from remapped keys and buttons', async () => {
   } finally {
     await act(async () => { root.unmount(); });
     globalThis.fetch = realFetch;
+    env.cleanup();
+  }
+});
+
+test('a Star Pairs action bound to Home beats the built-in jump', async () => {
+  const env = setupDom();
+  Object.defineProperty(document, 'hidden', { configurable: true, writable: true, value: false });
+  saveBindings(STAR_PAIRS_CONTROLS, rebind(defaultBindings(STAR_PAIRS_CONTROLS), 'keys', 'flip', 0, 'Home').bindings);
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => { root.render(createElement(StarPairs)); });
+    await act(async () => { window.dispatchEvent(key('p')); });
+    const cards = [...document.querySelectorAll<HTMLButtonElement>('.star-pairs-card')];
+    assert.equal(cards.length, 12, 'P deals a board');
+    cards[3].focus();
+    await act(async () => { cards[3].dispatchEvent(key('Home')); });
+    assert.equal(cards[3].dataset.revealed, 'true', 'Home flips the focused card');
+    assert.equal(document.activeElement, cards[3], 'and does not jump to the first card');
+    await act(async () => { cards[3].dispatchEvent(key('End')); });
+    assert.equal(document.activeElement, cards[11], 'an unbound End still jumps to the end');
+  } finally {
+    await act(async () => { root.unmount(); });
     env.cleanup();
   }
 });
