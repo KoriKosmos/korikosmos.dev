@@ -14,6 +14,7 @@
  * source as a parameter so tests can feed it fake snapshots.
  */
 import { noteInput } from './haptics';
+import { DECK_CONNECTED_EVENT, deckPad } from './steamDeck';
 
 export type PadButton =
   | 'a' | 'b' | 'x' | 'y'
@@ -69,17 +70,23 @@ export interface PadFrame {
   connected: boolean;
 }
 
-/** The browser's pads, or none where the API is missing or blocked. */
+/**
+ * The browser's pads, plus a Steam Deck read over WebHID (steamDeck.ts) when
+ * one is connected, or none where the API is missing or blocked.
+ */
 export const browserGamepads: GamepadSource = () => {
+  let pads: readonly (GamepadLike | null)[] = [];
   try {
-    return typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
-      ? navigator.getGamepads()
-      : [];
+    if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') pads = navigator.getGamepads();
   } catch {
     // A permissions policy can forbid the API; that just means no pads.
-    return [];
   }
+  const deck = deckPad();
+  return deck ? [...pads, deck] : pads;
 };
+
+/** Events that mean a pad may have appeared: the browser's, and a WebHID Deck. */
+export const PAD_CONNECT_EVENTS = ['gamepadconnected', DECK_CONNECTED_EVENT] as const;
 
 /** Polls pads and reports what changed since the previous poll. */
 export class GamepadReader {
@@ -181,10 +188,10 @@ export function watchGamepads(
     if (!raf) raf = requestAnimationFrame(tick);
   };
 
-  window.addEventListener('gamepadconnected', start);
+  for (const type of PAD_CONNECT_EVENTS) window.addEventListener(type, start);
   if (browserGamepads().some(pad => pad?.connected)) start();
   return () => {
-    window.removeEventListener('gamepadconnected', start);
+    for (const type of PAD_CONNECT_EVENTS) window.removeEventListener(type, start);
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
   };

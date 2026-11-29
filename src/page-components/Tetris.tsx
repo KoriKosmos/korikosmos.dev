@@ -7,9 +7,10 @@ import {
   BOARD_H, BOARD_W, PREVIEW_SLOT_H, PREVIEW_W, drawBoard, drawPreview, setupCanvas,
 } from "../lib/tetrisCanvas";
 import { TOP_OUT_MS, TetrisEffects } from "../lib/tetrisEffects";
-import { GamepadReader, otherDialogOpen, type PadFrame } from "../lib/gamepad";
+import { GamepadReader, PAD_CONNECT_EVENTS, otherDialogOpen, type PadFrame } from "../lib/gamepad";
 import { TETRIS_CONTROLS, actionForKey, keyLabel, normalizeKey, padActions, padLabel, type Bindings } from "../lib/controls";
 import { ControlsEditor, useControls } from "./ControlsEditor";
+import { SteamDeckConnect } from "./SteamDeckConnect";
 import { haptic, trackInputSource, type HapticKind } from "../lib/haptics";
 import { HapticsToggle } from "./HapticsToggle";
 import { dailyKey, dailyRandom } from "../lib/daily";
@@ -442,7 +443,7 @@ export function Tetris() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onHide);
-    window.addEventListener("gamepadconnected", onConnect);
+    for (const type of PAD_CONNECT_EVENTS) window.addEventListener(type, onConnect);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelAnimationFrame(frame);
@@ -450,7 +451,7 @@ export function Tetris() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onHide);
-      window.removeEventListener("gamepadconnected", onConnect);
+      for (const type of PAD_CONNECT_EVENTS) window.removeEventListener(type, onConnect);
       document.removeEventListener("visibilitychange", onVisibility);
       motion?.removeEventListener?.("change", syncMotion);
       if (overTimerRef.current) clearTimeout(overTimerRef.current);
@@ -686,6 +687,7 @@ export function Tetris() {
           <h2 id="tetris-controls" className="font-bold">Controls</h2>
           <div className="flex flex-wrap items-center gap-3">
             <ControlsEditor controls={TETRIS_CONTROLS} bindings={bindings} onChange={setBindings} onOpen={pauseForRemap} />
+            <SteamDeckConnect />
             <HapticsToggle padConnected={padConnected} />
           </div>
         </div>
