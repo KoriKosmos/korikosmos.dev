@@ -3,6 +3,7 @@ import { initRockPaperScissors, type RoundOutcome } from "../lib/rockPaperScisso
 import { otherDialogOpen, watchGamepads } from "../lib/gamepad";
 import { RPS_CONTROLS, actionForKey, keyLabel, padActions, padLabel, type Bindings } from "../lib/controls";
 import { ControlsEditor, useControls } from "./ControlsEditor";
+import { SteamDeckConnect } from "./SteamDeckConnect";
 import { haptic, trackInputSource, type HapticKind } from "../lib/haptics";
 import { HapticsToggle } from "./HapticsToggle";
 import { RpsDailyDuel } from "./RpsDailyDuel";
@@ -76,6 +77,7 @@ export function RockPaperScissors() {
           Keyboard: {hint(bindings, "keys")}.
           {padConnected && <> Controller: {hint(bindings, "pad")}.</>}
           {" "}<ControlsEditor controls={RPS_CONTROLS} bindings={bindings} onChange={setBindings} />
+          {" "}<SteamDeckConnect />
         </div>
         <p id="computerChoice"></p>
         <p id="result"></p>

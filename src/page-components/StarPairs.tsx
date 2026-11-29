@@ -6,6 +6,7 @@ import {
 import { DirectionRepeater, otherDialogOpen, watchGamepads, type PadButton, type PadDirection, type PadFrame } from '../lib/gamepad';
 import { STAR_PAIRS_CONTROLS, actionForKey, keyLabel, padActions, padLabel, type Bindings } from '../lib/controls';
 import { ControlsEditor, useControls } from './ControlsEditor';
+import { SteamDeckConnect } from './SteamDeckConnect';
 import { haptic, trackInputSource } from '../lib/haptics';
 import { HapticsToggle } from './HapticsToggle';
 import { dailyKey, dailyRandom, readDaily, writeDaily } from '../lib/daily';
@@ -318,6 +319,7 @@ export function StarPairs() {
           {' '}Leaving this tab pauses the game.
         </p>
         <ControlsEditor controls={STAR_PAIRS_CONTROLS} bindings={bindings} onChange={setBindings} onOpen={() => { if (game && !game.won) setPaused(true); }} />
+        {' '}<SteamDeckConnect />
         <p>{best ? `Your best ${DIFFICULTIES[difficulty].label}: ${best.moves} moves in ${clock(best.seconds)}.` : `Complete ${DIFFICULTIES[difficulty].label} to set your first personal best.`} Bests stay on this device, with fewer moves ranked first.</p>
         <p>Daily sky deals the same board to everyone until midnight UTC. {dailyBest ? `Your best today: ${dailyBest.moves} moves in ${clock(dailyBest.seconds)}.` : `You haven't finished today's ${DIFFICULTIES[difficulty].label} sky yet.`}</p>
       </footer>
