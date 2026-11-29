@@ -243,6 +243,7 @@ Mandy mode takes the general structure of [amandata.dev](https://amandata.dev), 
 - New pages go in `src/pages`, and reusable pieces belong in `src/components`.
 - Blog posts sort newest first by `pubDate`, and ties fall back to the title. If two posts go out on the same day, give the later one a time (`pubDate: 2026-11-14T16:30:00Z`) so it lists first. Keep the time in the afternoon UTC so the date still reads the same in every skin.
 - Never apply a "codex" label to PRs; omit ChatGPT chat links.
+- Always mark pull requests ready for review rather than leaving them as drafts; marking a PR ready is also what starts Codex's review.
 - Write documentation in first-person voice, from my perspective.
 - Keep `README.md` in sync with features.
 - GitHub Copilot instructions are configured in `.github/copilot-instructions.md`.
