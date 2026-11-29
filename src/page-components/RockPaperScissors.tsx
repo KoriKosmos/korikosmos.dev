@@ -1,24 +1,34 @@
 import { useEffect, useState } from "react";
 import { initRockPaperScissors, type RoundOutcome } from "../lib/rockPaperScissors";
-import { otherDialogOpen, watchGamepads, type PadButton } from "../lib/gamepad";
+import { otherDialogOpen, watchGamepads } from "../lib/gamepad";
+import { RPS_CONTROLS, actionForKey, keyLabel, padActions, padLabel, type Bindings } from "../lib/controls";
+import { ControlsEditor, useControls } from "./ControlsEditor";
 import { haptic, trackInputSource, type HapticKind } from "../lib/haptics";
 import { HapticsToggle } from "./HapticsToggle";
 import { RpsDailyDuel } from "./RpsDailyDuel";
 
 const OUTCOME_HAPTIC: Record<RoundOutcome, HapticKind> = { win: "match", lose: "miss", tie: "tap" };
 
-/**
- * Controller throws, laid out the way the buttons sit on screen: the left,
- * top, and right of either the face buttons or the d-pad/stick.
- */
-const PAD_THROWS: [PadButton[], string][] = [
-  [["x", "left"], "rock"],
-  [["y", "up"], "paper"],
-  [["b", "right"], "scissors"],
-];
+/** Clicks an on-screen throw button, the single path for every throw. */
+const clickThrow = (throwName: string) =>
+  document.querySelector<HTMLButtonElement>(`.throw[data-throw="${throwName}"]`)?.click();
+
+/** "R or 1 for rock, …" for one device's bindings. */
+function hint(bindings: Bindings, device: "keys" | "pad") {
+  return RPS_CONTROLS.actions.map(({ id }) => {
+    const labels = device === "keys" ? (bindings.keys[id] ?? []).map(keyLabel) : (bindings.pad[id] ?? []).map(padLabel);
+    return `${labels.length ? labels.join(" or ") : "nothing"} for ${id}`;
+  }).join(", ");
+}
+
+function isEditable(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+}
 
 export function RockPaperScissors() {
   const [padConnected, setPadConnected] = useState(false);
+  const { bindings, bindingsRef, setBindings } = useControls(RPS_CONTROLS);
 
   useEffect(() => {
     const stopTracking = trackInputSource();
@@ -26,13 +36,26 @@ export function RockPaperScissors() {
     return stopTracking;
   }, []);
 
-  // A press clicks the matching on-screen button, so the game logic in
-  // rockPaperScissors.ts stays the single path for every throw.
+  // A key or controller press clicks the matching on-screen button, so the
+  // game logic in rockPaperScissors.ts stays the single path for every throw.
+  // One throw per frame: the first bound action wins.
   useEffect(() => watchGamepads((frame) => {
     if (!frame.pressed.size || otherDialogOpen()) return;
-    const hit = PAD_THROWS.find(([buttons]) => buttons.some((b) => frame.pressed.has(b)));
-    if (hit) document.querySelector<HTMLButtonElement>(`.throw[data-throw="${hit[1]}"]`)?.click();
+    const [hit] = padActions(bindingsRef.current, frame.pressed);
+    if (hit) clickThrow(hit);
   }, setPadConnected), []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isEditable(e.target) || otherDialogOpen()) return;
+      const action = actionForKey(bindingsRef.current, e.key);
+      if (!action) return;
+      e.preventDefault();
+      clickThrow(action);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
     <>
@@ -49,11 +72,11 @@ export function RockPaperScissors() {
             Scissors
           </button>
         </div>
-        {padConnected && (
-          <p className="text-sm opacity-70">
-            Controller: X or ◀ for rock, Y or ▲ for paper, B or ▶ for scissors.
-          </p>
-        )}
+        <div className="text-sm opacity-70">
+          Keyboard: {hint(bindings, "keys")}.
+          {padConnected && <> Controller: {hint(bindings, "pad")}.</>}
+          {" "}<ControlsEditor controls={RPS_CONTROLS} bindings={bindings} onChange={setBindings} />
+        </div>
         <p id="computerChoice"></p>
         <p id="result"></p>
         <div className="space-y-1">

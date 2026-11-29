@@ -3,7 +3,9 @@ import {
   BEST_KEY, DIFFICULTIES, SIGNS, concealPairCards, createPairGame, flipPairCard,
   isBetterScore, parsePersonalBests, type Difficulty, type PairGame, type PersonalBests,
 } from '../lib/starPairs';
-import { DirectionRepeater, otherDialogOpen, watchGamepads, type PadDirection } from '../lib/gamepad';
+import { DirectionRepeater, otherDialogOpen, watchGamepads, type PadButton, type PadDirection, type PadFrame } from '../lib/gamepad';
+import { STAR_PAIRS_CONTROLS, actionForKey, keyLabel, padActions, padLabel, type Bindings } from '../lib/controls';
+import { ControlsEditor, useControls } from './ControlsEditor';
 import { haptic, trackInputSource } from '../lib/haptics';
 import { HapticsToggle } from './HapticsToggle';
 import { dailyKey, dailyRandom, readDaily, writeDaily } from '../lib/daily';
@@ -17,7 +19,24 @@ const loadDailyBests = (day: string): DailyBests =>
 
 const COLUMNS = 4;
 const OFFSETS: Record<PadDirection, number> = { left: -1, right: 1, up: -COLUMNS, down: COLUMNS };
-const KEY_DIRECTIONS: Record<string, PadDirection> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+const DIRECTIONS: readonly PadDirection[] = ['up', 'down', 'left', 'right'];
+const isDirection = (action: string | null): action is PadDirection => DIRECTIONS.includes(action as PadDirection);
+
+/**
+ * The pad frame the direction repeater should see: each movement action
+ * counts as held or pressed when any button bound to it is, so a remapped
+ * move still repeats like the d-pad.
+ */
+function directionFrame(bindings: Bindings, frame: PadFrame): PadFrame {
+  const map = (buttons: ReadonlySet<PadButton>) =>
+    new Set([...padActions(bindings, buttons)].filter(isDirection) as PadButton[]);
+  return { ...frame, held: map(frame.held), pressed: map(frame.pressed), released: map(frame.released) };
+}
+
+/** Keys for an action as a readable list, e.g. "↑, W". */
+const keysFor = (bindings: Bindings, action: string) => (bindings.keys[action] ?? []).map(keyLabel);
+const padFor = (bindings: Bindings, action: string) => (bindings.pad[action] ?? []).map(padLabel);
+const or = (labels: string[]) => labels.length ? labels.join(' or ') : 'nothing (unbound)';
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -36,6 +55,7 @@ export function StarPairs() {
   const [dailyBests, setDailyBests] = useState<DailyBests | null>(null);
   const [padConnected, setPadConnected] = useState(false);
   const buttons = useRef(new Map<number, HTMLButtonElement>());
+  const { bindings, bindingsRef, setBindings } = useControls(STAR_PAIRS_CONTROLS);
 
   useEffect(() => {
     try { setBests(parsePersonalBests(localStorage.getItem(BEST_KEY))); } catch { /* Storage is optional. */ }
@@ -120,37 +140,74 @@ export function StarPairs() {
     buttons.current.get(id)?.focus();
   }
 
-  function moveFocus(event: KeyboardEvent<HTMLButtonElement>, id: number) {
-    if (!game) return;
+  // Keys on a card: the bound moves walk the board, the flip keys turn the
+  // card over, and unbound Home/End jump to the board's ends. Enter and Space always flip too,
+  // because that is what a focused button does.
+  function cardKey(event: KeyboardEvent<HTMLButtonElement>, id: number) {
+    if (!game || event.ctrlKey || event.metaKey || event.altKey) return;
+    // A bound action wins; Home/End only jump when the player hasn't given them a job.
+    const action = actionForKey(bindings, event.key);
     let next: number;
-    if (event.key === 'Home') next = 0;
+    if (isDirection(action)) next = (id + OFFSETS[action] + game.cards.length) % game.cards.length;
+    else if (action === 'flip') {
+      event.preventDefault();
+      if (!event.repeat) flip(id);
+      return;
+    } else if (action) return;
+    else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = game.cards.length - 1;
-    else if (event.key in KEY_DIRECTIONS) next = (id + OFFSETS[KEY_DIRECTIONS[event.key]] + game.cards.length) % game.cards.length;
     else return;
     event.preventDefault();
     focusCard(next);
   }
 
+  // Page-wide keys for starting, pausing and dealing, outside text fields
+  // and open dialogs.
+  const keyActions = useRef({ game, start, setPaused });
+  keyActions.current = { game, start, setPaused };
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (otherDialogOpen()) return;
+      const action = actionForKey(bindingsRef.current, event.key);
+      const { game, start, setPaused } = keyActions.current;
+      if (action === 'pause') {
+        event.preventDefault();
+        if (!game || game.won) start();
+        else setPaused(value => !value);
+      } else if (action === 'new') {
+        event.preventDefault();
+        start();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // Controller: the d-pad or stick walks the board like the arrow keys (held
   // to repeat), A flips the card in focus, Start starts or pauses, Select deals
   // a fresh sky. The pad loop is mounted once, so it reads the latest state
   // through a ref instead of closing over a stale render.
-  const padActions = useRef({ game, focused, paused, start, flip, focusCard, setPaused });
-  padActions.current = { game, focused, paused, start, flip, focusCard, setPaused };
+  const padState = useRef({ game, focused, paused, start, flip, focusCard, setPaused });
+  padState.current = { game, focused, paused, start, flip, focusCard, setPaused };
   useEffect(() => trackInputSource(), []);
 
   useEffect(() => {
     const repeater = new DirectionRepeater();
     return watchGamepads((frame, dt) => {
-      const step = repeater.update(frame, dt);
+      const bindings = bindingsRef.current;
+      const step = repeater.update(directionFrame(bindings, frame), dt);
       if (otherDialogOpen()) return;
-      const { game, focused, paused, start, flip, focusCard, setPaused } = padActions.current;
-      if (frame.pressed.has('start')) {
+      const { game, focused, paused, start, flip, focusCard, setPaused } = padState.current;
+      const pressed = padActions(bindings, frame.pressed);
+      if (pressed.has('pause')) {
         if (!game || game.won) start();
         else setPaused(value => !value);
         return;
       }
-      if (frame.pressed.has('select')) { start(); return; }
+      if (pressed.has('new')) { start(); return; }
       if (!game || paused) return;
       const onBoard = [...buttons.current.values()].includes(document.activeElement as HTMLButtonElement);
       if (step) {
@@ -158,7 +215,7 @@ export function StarPairs() {
         const count = game.cards.length;
         focusCard(onBoard ? (focused + OFFSETS[step] + count) % count : Math.min(focused, count - 1));
       }
-      if (frame.pressed.has('a')) {
+      if (pressed.has('flip')) {
         if (onBoard) flip(focused);
         else focusCard(Math.min(focused, game.cards.length - 1));
       }
@@ -234,7 +291,7 @@ export function StarPairs() {
                 data-matched={matched}
                 className={`star-pairs-card aspect-square rounded-xl border-2 p-1 sm:p-2 flex flex-col items-center justify-center motion-safe:transition-colors ${revealed ? 'border-primary/60 bg-primary/10 text-base-content' : 'border-base-content/10 bg-base-200 text-primary hover:border-primary/50'}`}
                 onFocus={() => setFocused(card.id)}
-                onKeyDown={event => moveFocus(event, card.id)}
+                onKeyDown={event => cardKey(event, card.id)}
                 onClick={() => flip(card.id)}
               >
                 {revealed ? (
@@ -254,7 +311,13 @@ export function StarPairs() {
 
       {game?.won && <div className="rounded-xl bg-primary/10 border border-primary/30 p-5 text-center"><p className="text-xl font-bold">Constellation complete ✨</p><p className="mt-2">{game.moves} moves in {clock(seconds)}. {dailyDay ? 'That was today\'s daily sky; it comes back tomorrow with a new deal.' : 'Fancy another sky?'}</p></div>}
       <footer className="text-sm text-base-content/70 space-y-2">
-        <p id="star-pairs-controls">Tap a card, or use the arrow keys and Enter or Space.{padConnected ? ' On a controller, the d-pad or stick moves, A flips, Start pauses, and Select deals a new sky.' : ''} Leaving this tab pauses the game.</p>
+        <p id="star-pairs-controls">
+          Tap a card, or move with {DIRECTIONS.flatMap(d => keysFor(bindings, d)).join(' ') || 'the keys you set'} and flip with {or([...new Set(['Enter', 'Space', ...keysFor(bindings, 'flip')])])}.
+          {' '}{or(keysFor(bindings, 'pause'))} pauses and {or(keysFor(bindings, 'new'))} deals a new sky.
+          {padConnected ? ` On a controller, ${DIRECTIONS.flatMap(d => padFor(bindings, d)).join(' ') || 'the buttons you set'} move (the stick follows the d-pad), ${or(padFor(bindings, 'flip'))} flips, ${or(padFor(bindings, 'pause'))} pauses, and ${or(padFor(bindings, 'new'))} deals a new sky.` : ''}
+          {' '}Leaving this tab pauses the game.
+        </p>
+        <ControlsEditor controls={STAR_PAIRS_CONTROLS} bindings={bindings} onChange={setBindings} onOpen={() => { if (game && !game.won) setPaused(true); }} />
         <p>{best ? `Your best ${DIFFICULTIES[difficulty].label}: ${best.moves} moves in ${clock(best.seconds)}.` : `Complete ${DIFFICULTIES[difficulty].label} to set your first personal best.`} Bests stay on this device, with fewer moves ranked first.</p>
         <p>Daily sky deals the same board to everyone until midnight UTC. {dailyBest ? `Your best today: ${dailyBest.moves} moves in ${clock(dailyBest.seconds)}.` : `You haven't finished today's ${DIFFICULTIES[difficulty].label} sky yet.`}</p>
       </footer>
