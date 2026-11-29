@@ -121,6 +121,26 @@ test('connecting reads the controller interface into the shared pad source', asy
   }
 });
 
+test('the pad loop wakes on the first report, even if a frame runs before it arrives', async () => {
+  const env = setupDom();
+  resetSteamDeckForTests();
+  granted.clear();
+  const controller = fakeDevice(0xffff);
+  installHid([controller]);
+  const pressed: string[][] = [];
+  const stop = watchGamepads(frame => { if (frame.pressed.size) pressed.push([...frame.pressed]); });
+  try {
+    assert.equal(await connectSteamDeck(), true);
+    env.flushFrames(); // a frame before any report: the loop sees no pad yet
+    controller.sendReport(report({ buttons: A }));
+    env.flushFrames();
+    assert.deepEqual(pressed, [['a']], 'the first report woke the loop again');
+  } finally {
+    stop();
+    env.cleanup();
+  }
+});
+
 test('a Deck picked before reconnects without a prompt, and Disconnect forgets it', async () => {
   const env = setupDom();
   resetSteamDeckForTests();

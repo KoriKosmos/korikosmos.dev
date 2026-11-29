@@ -24,7 +24,7 @@ import type { GamepadLike } from './gamepad';
 
 export const DECK_VENDOR_ID = 0x28de;
 export const DECK_PRODUCT_ID = 0x1205;
-/** Fired on window when the Deck connects, so idle pad loops start polling. */
+/** Fired on window when a connected Deck sends its first report, so idle pad loops start polling. */
 export const DECK_CONNECTED_EVENT = 'kk-deckconnected';
 
 const REPORT_VERSION = 0x01;
@@ -148,7 +148,12 @@ const isControllerInterface = (d: HidDeviceLike) =>
 function onReport(event: Event) {
   const { data } = event as HidInputReportEvent;
   const pad = parseDeckReport(data);
-  if (pad) latest = pad;
+  if (!pad) return;
+  const first = latest === null;
+  latest = pad;
+  // Wake idle pad loops only now: one that polled between the device opening
+  // and its first report saw no pad and went back to sleep.
+  if (first && typeof window !== 'undefined') window.dispatchEvent(new window.Event(DECK_CONNECTED_EVENT));
 }
 
 function onDisconnect(event: Event) {
@@ -183,7 +188,6 @@ async function openFrom(devices: HidDeviceLike[]): Promise<boolean> {
     latest = null;
     candidate.addEventListener('inputreport', onReport);
     setState({ status: 'connected', error: null });
-    if (typeof window !== 'undefined') window.dispatchEvent(new window.Event(DECK_CONNECTED_EVENT));
     return true;
   }
   return false;
