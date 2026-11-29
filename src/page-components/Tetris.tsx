@@ -346,7 +346,9 @@ export function Tetris() {
       if (document.querySelector("dialog[open]")) return;
       const action = actionForKey(bindingsRef.current, e.key);
       if (!action) return;
-      heldKeys.add(normalizeKey(e.key));
+      const pressedKey = normalizeKey(e.key);
+      heldKeys.add(pressedKey);
+      if (e.code) keyByCode.set(e.code, pressedKey);
 
       if (action === "pause") {
         if (game.status === "playing" || game.status === "paused") {
@@ -412,9 +414,14 @@ export function Tetris() {
 
     // Held keys, so a continuous action with two keys bound stops only when
     // both are up (the keydown that set it may have come from either).
+    // Keyed by physical key too: Shift pressed or let go mid-hold changes
+    // `e.key` (`/` comes back up as `?`), so the keyup releases whatever that
+    // key pressed down.
     const heldKeys = new Set<string>();
+    const keyByCode = new Map<string, string>();
     const onKeyUp = (e: KeyboardEvent) => {
-      const key = normalizeKey(e.key);
+      const key = (e.code && keyByCode.get(e.code)) || normalizeKey(e.key);
+      if (e.code) keyByCode.delete(e.code);
       heldKeys.delete(key);
       const bindings = bindingsRef.current;
       const action = actionForKey(bindings, key);
@@ -427,6 +434,7 @@ export function Tetris() {
     // and nobody wants to come back to a topped-out board.
     const onHide = () => {
       heldKeys.clear();
+      keyByCode.clear();
       if (game.status === "playing") game.pause();
     };
     const onVisibility = () => { if (document.visibilityState === "hidden") onHide(); };
